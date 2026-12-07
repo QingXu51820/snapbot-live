@@ -1,0 +1,17 @@
+bin/
+obj/
+dist/
+.venv/
+runs/
+data/
+*.user
+*.suo
+*.dll
+*.pdb
+*.exe
+*.log
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/

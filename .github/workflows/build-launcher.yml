@@ -1,0 +1,16 @@
+name: build-launcher
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build launcher
+        run: dotnet build src/SnapAutoplayLauncher/SnapAutoplayLauncher.csproj -c Release

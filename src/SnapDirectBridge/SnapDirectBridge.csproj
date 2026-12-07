@@ -1,0 +1,139 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <MarvelSnapDir Condition="'$(MarvelSnapDir)' == ''">$(MARVEL_SNAP_DIR)</MarvelSnapDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx.Unity.IL2CPP">
+      <HintPath>$(MarvelSnapDir)\BepInEx\core\BepInEx.Unity.IL2CPP.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Core">
+      <HintPath>$(MarvelSnapDir)\BepInEx\core\BepInEx.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(MarvelSnapDir)\BepInEx\core\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.Common">
+      <HintPath>$(MarvelSnapDir)\BepInEx\core\BepInEx.Unity.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Common">
+      <HintPath>$(MarvelSnapDir)\BepInEx\core\Il2CppInterop.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="App.Game">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\App.Game.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="App.GameMode">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\App.GameMode.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="App.State">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\App.State.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="App.View">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\App.View.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Ui">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Ui.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubeGame">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubeGame.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubeGame.Logic">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubeGame.Logic.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubePostGame">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubePostGame.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubeDef">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubeDef.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubeMission">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubeMission.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubeClan">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubeClan.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.Cube.Common">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.Cube.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.Cube">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.Cube.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.Cube.Reward">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.Cube.Reward.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Infra.State">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Infra.State.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Infra.DataBinding">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Infra.DataBinding.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Infra.DependencyInjection">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Infra.DependencyInjection.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Infra.RuntimeScriptableObject">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Infra.RuntimeScriptableObject.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SecondDinner.CubeRendering.Card">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\SecondDinner.CubeRendering.Card.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2Cppmscorlib">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\Il2Cppmscorlib.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="EnhancedScroller">
+      <HintPath>$(MarvelSnapDir)\BepInEx\interop\EnhancedScroller.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

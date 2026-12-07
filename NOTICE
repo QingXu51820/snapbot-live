@@ -1,0 +1,11 @@
+Snapbot Live
+Copyright 2026 QingXu51820
+
+This project builds a Windows launcher and a BepInEx IL2CPP plugin. BepInEx,
+Il2CppInterop, Unity, .NET, and Marvel Snap assemblies are not distributed by
+this repository and retain their own licenses.
+
+Marvel Snap, Marvel characters, card names, card text, and related trademarks
+and copyrights belong to their respective owners. This is an unofficial
+project and is not affiliated with or endorsed by Second Dinner, Marvel, or
+Nuverse.
