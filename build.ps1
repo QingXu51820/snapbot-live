@@ -18,7 +18,7 @@ function Find-MarvelSnapDirectory {
         if (Test-Path -LiteralPath (Join-Path $candidate "SNAP.exe")) {
             return $candidate
         }
-        throw "MARVEL SNAP was not found at: $candidate"
+        throw "未在以下位置找到 SNAP：$candidate"
     }
 
     $steamRoots = @()
@@ -51,7 +51,7 @@ function Find-MarvelSnapDirectory {
             return $candidate
         }
     }
-    throw "MARVEL SNAP was not found. Set MARVEL_SNAP_DIR or pass -MarvelSnapDir."
+    throw "未找到 MARVEL SNAP。请设置 MARVEL_SNAP_DIR 或传入 -MarvelSnapDir。"
 }
 
 $MarvelSnapDir = Find-MarvelSnapDirectory -Explicit $MarvelSnapDir
@@ -61,8 +61,8 @@ $outputPath = if ([System.IO.Path]::IsPathRooted($Output)) {
     Join-Path $Root $Output
 }
 
-Write-Host "MARVEL SNAP: $MarvelSnapDir"
-Write-Host "Building bridge..."
+Write-Host "MARVEL SNAP 目录：$MarvelSnapDir"
+Write-Host "正在构建桥接插件..."
 dotnet build `
     (Join-Path $Root "src\SnapDirectBridge\SnapDirectBridge.csproj") `
     -c $Configuration `
@@ -70,10 +70,10 @@ dotnet build `
 
 $bridge = Join-Path $Root "src\SnapDirectBridge\bin\$Configuration\net6.0\SnapDirectBridge.dll"
 if (-not (Test-Path -LiteralPath $bridge)) {
-    throw "Bridge build did not produce $bridge"
+    throw "桥接插件未生成：$bridge"
 }
 
-Write-Host "Publishing launcher..."
+Write-Host "正在发布控制台..."
 dotnet publish `
     (Join-Path $Root "src\SnapAutoplayLauncher\SnapAutoplayLauncher.csproj") `
     -c $Configuration `
@@ -86,5 +86,5 @@ New-Item -ItemType Directory -Path $bridgeOutput -Force | Out-Null
 Copy-Item -LiteralPath $bridge -Destination (Join-Path $bridgeOutput "SnapDirectBridge.dll") -Force
 
 Write-Host ""
-Write-Host "Build complete: $outputPath"
-Write-Host "Keep snapbot-research beside this repository, or set SNAPBOT_RESEARCH_ROOT."
+Write-Host "构建完成：$outputPath"
+Write-Host "请把 snapbot-research 放在本仓库旁边，或设置 SNAPBOT_RESEARCH_ROOT。"
