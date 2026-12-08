@@ -1581,6 +1581,7 @@ internal sealed class MainForm : Form
             [
                 new Choice<string>("试炼之地", "ai-test"),
                 new Choice<string>("天梯", "ranked"),
+                new Choice<string>("大竞技场", "grand-arena"),
                 new Choice<string>("白银场", "conquest-silver"),
                 new Choice<string>("黄金场", "conquest-gold"),
                 new Choice<string>("无限场", "conquest-infinite"),
