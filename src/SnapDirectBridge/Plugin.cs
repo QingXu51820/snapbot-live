@@ -228,6 +228,14 @@ public sealed class BridgeBehaviour : MonoBehaviour
                 return ListMissionClaims();
             case "COLLECTIONCLAIMS":
                 return ListCollectionClaims();
+            case "COLLECTIONTARGETS":
+                return ListCollectionTargets();
+            case "COLLECTIONSCROLL":
+                if (parts.Length != 2)
+                {
+                    return "ERR COLLECTIONSCROLL requires dataIndex";
+                }
+                return ScrollCollectionTo(int.Parse(parts[1]));
             case "MISSIONINFO":
                 return DescribeMissionControls();
             case "BOUNTYSTATE":
@@ -1312,6 +1320,85 @@ public sealed class BridgeBehaviour : MonoBehaviour
         return "OK " + string.Join(
             ";",
             entries.Select(item => item.Entry)
+        );
+    }
+
+    private static CollectionScoreRoadScrollerController?
+        FindActiveCollectionScroller()
+    {
+        var controllers =
+            Resources.FindObjectsOfTypeAll<
+                CollectionScoreRoadScrollerController
+            >();
+        for (var index = 0; index < controllers.Length; index++)
+        {
+            var controller = controllers[index];
+            if (
+                controller != null
+                && controller.gameObject.activeInHierarchy
+                && controller._EnhancedScroller != null
+                && controller._EnhancedScroller.NumberOfCells > 0
+            )
+            {
+                return controller;
+            }
+        }
+        return null;
+    }
+
+    private static string ListCollectionTargets()
+    {
+        var controller = FindActiveCollectionScroller();
+        if (controller == null)
+        {
+            return "ERR active collection scroller not found";
+        }
+        var dataController = controller._dataController;
+        if (dataController == null)
+        {
+            return "ERR collection data controller not found";
+        }
+        var scroller = controller._EnhancedScroller;
+        var entries = new List<string>();
+        for (var dataIndex = 0; dataIndex < scroller.NumberOfCells; dataIndex++)
+        {
+            var state = dataController.GetCellState(dataIndex);
+            if (state == null || !state.Claimable || state.Claimed)
+            {
+                continue;
+            }
+            var identity = dataController.GetCellIdentity(dataIndex);
+            var rewardIndex = identity == null
+                ? dataIndex
+                : identity.DefIndex;
+            entries.Add(
+                $"{dataIndex}|{rewardIndex}|"
+                    + $"{state.Claimed}|{state.Claimable}"
+            );
+        }
+        return "OK " + string.Join(";", entries);
+    }
+
+    private static string ScrollCollectionTo(int dataIndex)
+    {
+        var controller = FindActiveCollectionScroller();
+        if (controller == null)
+        {
+            return "ERR active collection scroller not found";
+        }
+        var scroller = controller._EnhancedScroller;
+        if (dataIndex < 0 || dataIndex >= scroller.NumberOfCells)
+        {
+            return (
+                $"ERR collection index out of range "
+                + $"0..{scroller.NumberOfCells - 1}"
+            );
+        }
+        scroller.JumpToDataIndex(dataIndex);
+        Canvas.ForceUpdateCanvases();
+        return (
+            $"OK scrolled collection to {dataIndex} "
+            + $"of {scroller.NumberOfCells}"
         );
     }
 
