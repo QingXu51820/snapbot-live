@@ -15,6 +15,7 @@ using BepInEx.Unity.IL2CPP;
 using CubeUnity.App.Game;
 using CubeUnity.App.GameMode;
 using CubeUnity.App.State;
+using CubeUnity.App.State.ViewModels;
 using CubeUnity.App.View;
 using CubeUnity.Ui;
 using Cube.Common;
@@ -240,6 +241,34 @@ public sealed class BridgeBehaviour : MonoBehaviour
                 return DescribeMissionControls();
             case "BOUNTYSTATE":
                 return ClanBountyState();
+            case "TEAMUPSTATE":
+                return TeamClashState();
+            case "TEAMUPSELECT":
+                if (parts.Length != 2)
+                {
+                    return "ERR TEAMUPSELECT requires deckGroupId";
+                }
+                return SelectTeamClashGroup(parts[1]);
+            case "TEAMUPSELECTDECK":
+                if (parts.Length != 2)
+                {
+                    return "ERR TEAMUPSELECTDECK requires deckGroupId";
+                }
+                return SelectTeamClashDeck(parts[1]);
+            case "TEAMUPCLAIM":
+                if (parts.Length != 2)
+                {
+                    return "ERR TEAMUPCLAIM requires missionId";
+                }
+                return ClaimTeamClashMission(parts[1]);
+            case "TEAMUPCLAIMREWARD":
+                if (parts.Length != 2)
+                {
+                    return "ERR TEAMUPCLAIMREWARD requires milestoneIndex";
+                }
+                return ClaimTeamClashReward(int.Parse(parts[1]));
+            case "TEAMUPCLOSETRACK":
+                return CloseTeamClashRewardTrack();
             case "GRABBOUNTY":
                 if (parts.Length != 2)
                 {
@@ -416,7 +445,8 @@ public sealed class BridgeBehaviour : MonoBehaviour
             }
             entries.Add(
                 $"hand{index}={card.EntityId}:{card.CardDefId.Key}:"
-                    + $"cost{CurrentCost(card)}:power{CurrentPower(card)}:"
+                    + $"cost{CurrentCost(card)}:defcost{card.DefCost}:"
+                    + $"power{CurrentPower(card)}:defpower{card.DefPower}:"
                     + $"draggable{draggable}"
             );
         }
@@ -1728,6 +1758,570 @@ public sealed class BridgeBehaviour : MonoBehaviour
                 can_accept = missionProvider?.CanAcceptClanMission.Value ?? false,
             }
         );
+    }
+
+    private static CustomGameEventDataProvider? FindCustomGameEventProvider()
+    {
+        var views = Resources.FindObjectsOfTypeAll<CustomGameModeView>();
+        for (var index = 0; index < views.Length; index++)
+        {
+            var view = views[index];
+            if (view == null || !view.gameObject.activeInHierarchy)
+            {
+                continue;
+            }
+            var provider = view._eventDataProvider;
+            if (provider != null)
+            {
+                return provider;
+            }
+        }
+        return null;
+    }
+
+    private static Dictionary<string, object?> TeamClashMissionPayload(
+        ObservableMission observable
+    )
+    {
+        var mission = observable.Mission.Value;
+        var defId = mission?.MissionDefId?.Key
+            ?? observable.MissionDefKey.Value
+            ?? "";
+        var parameters = mission?.CustomParameters;
+        return new Dictionary<string, object?>
+        {
+            ["mission_id"] = mission?.Id
+                ?? observable.Id.Value
+                ?? "",
+            ["def_id"] = defId,
+            ["current_progress"] = observable.CurrentProgress.Value,
+            ["required_progress"] = observable.RequiredProgress.Value,
+            ["fulfilled"] = observable.Fulfilled.Value,
+            ["claimed"] = observable.Claimed.Value,
+            ["can_claim"] = observable.CanClaim.Value,
+            ["reward_custom_game_currency"] =
+                observable.RewardCustomGameCurrency.Value,
+            ["deck_group_id"] =
+                parameters?.DeckGroupDefId?.Key ?? "",
+            ["faction_id"] =
+                parameters?.FactionDefId?.Key ?? "",
+        };
+    }
+
+    private static string TeamClashState()
+    {
+        var provider = FindCustomGameEventProvider();
+        if (provider == null)
+        {
+            return "OK " + JsonSerializer.Serialize(
+                new
+                {
+                    available = false,
+                    event_name = "",
+                    tickets = 0,
+                    ticket_cost = 1,
+                    has_enough_tickets = false,
+                    equipped_deck_group = "",
+                    equipped_deck_id = "",
+                    missions = Array.Empty<object>(),
+                    deck_groups = Array.Empty<object>(),
+                }
+            );
+        }
+
+        var missions = new List<Dictionary<string, object?>>();
+        if (provider.TryGetObservableMissionGroup(out var missionGroup))
+        {
+            var mainMissions = missionGroup?.MainMissions;
+            if (mainMissions != null)
+            {
+                for (var index = 0; index < mainMissions.Count; index++)
+                {
+                    var observable = mainMissions[index];
+                    if (observable != null)
+                    {
+                        missions.Add(TeamClashMissionPayload(observable));
+                    }
+                }
+            }
+            var subMissions = missionGroup?.SubMissions;
+            if (subMissions != null)
+            {
+                for (var index = 0; index < subMissions.Count; index++)
+                {
+                    var observable = subMissions[index];
+                    if (observable != null)
+                    {
+                        missions.Add(TeamClashMissionPayload(observable));
+                    }
+                }
+            }
+        }
+
+        var deckGroupPayloads = new List<Dictionary<string, object?>>();
+        var groupsProvider = provider.DeckGroups.Value;
+        var deckGroups = groupsProvider?.DeckGroups;
+        if (deckGroups != null)
+        {
+            for (var index = 0; index < deckGroups.Count; index++)
+            {
+                var group = deckGroups[index];
+                if (group == null)
+                {
+                    continue;
+                }
+                var slots = new List<Dictionary<string, object?>>();
+                var groupSlots = group.DeckSlots;
+                if (groupSlots != null)
+                {
+                    var groupEquippedDeckId =
+                        group.EquippedDeckId.Value ?? "";
+                    for (var slotIndex = 0;
+                        slotIndex < groupSlots.Count;
+                        slotIndex++)
+                    {
+                        var slot = groupSlots[slotIndex];
+                        if (slot == null)
+                        {
+                            continue;
+                        }
+                        var slotId = slot.DeckSlotDefId.Value?.Key ?? "";
+                        var deckId = slot.DeckId.Value ?? "";
+                        slots.Add(
+                            new Dictionary<string, object?>
+                            {
+                                ["deck_slot_id"] = slotId,
+                                ["deck_id"] = deckId,
+                                ["selected"] =
+                                    deckId == groupEquippedDeckId
+                                    || slotId
+                                        .IndexOf(
+                                            "prebuilt",
+                                            StringComparison.OrdinalIgnoreCase
+                                        ) >= 0
+                                        && groupEquippedDeckId.Length == 0,
+                                ["is_prebuilt"] =
+                                    slotId
+                                        .IndexOf(
+                                            "prebuilt",
+                                            StringComparison.OrdinalIgnoreCase
+                                        ) >= 0
+                                    || slotId
+                                        .IndexOf(
+                                            "precon",
+                                            StringComparison.OrdinalIgnoreCase
+                                        ) >= 0,
+                            }
+                        );
+                    }
+                }
+                deckGroupPayloads.Add(
+                    new Dictionary<string, object?>
+                    {
+                        ["def_id"] = group.DefId.Value?.Key ?? "",
+                        ["faction_id"] =
+                            group.Faction.Value?.Key ?? "",
+                        ["equipped_deck_id"] =
+                            group.EquippedDeckId.Value ?? "",
+                        ["slots"] = slots,
+                    }
+                );
+            }
+        }
+
+        var milestonePayloads = new List<Dictionary<string, object?>>();
+        var milestoneProviders = provider.MilestoneDataProviders;
+        if (milestoneProviders != null)
+        {
+            for (var index = 0; index < milestoneProviders.Count; index++)
+            {
+                var milestone = milestoneProviders[index];
+                if (milestone == null)
+                {
+                    continue;
+                }
+                milestonePayloads.Add(
+                    new Dictionary<string, object?>
+                    {
+                        ["index"] = milestone.Index.Value,
+                        ["reward_id"] =
+                            milestone.MilestoneRewardId.Value?.Key ?? "",
+                        ["claimable"] = milestone.Claimable.Value,
+                        ["claimed"] = milestone.Claimed.Value,
+                        ["requirement_amount"] =
+                            milestone.RequirementAmount.Value,
+                        ["milestone_level"] =
+                            milestone.MilestoneLevel.Value,
+                    }
+                );
+            }
+        }
+        var rewardTrackOpen = false;
+        var rewardTracks =
+            Resources.FindObjectsOfTypeAll<CustomGameMilestoneTrackView>();
+        for (var index = 0; index < rewardTracks.Length; index++)
+        {
+            var track = rewardTracks[index];
+            if (track != null && track.gameObject.activeInHierarchy)
+            {
+                rewardTrackOpen = true;
+                break;
+            }
+        }
+
+        var ticketProvider = provider._ticketedEntryDataProvider;
+        var tickets = 0L;
+        var ticketCost = 1L;
+        var hasEnoughTickets = false;
+        var ticketResolved = false;
+        var walletTicketCurrencies =
+            provider._walletDataProvider?.TicketCurrencies.Value;
+        var eventName = provider.EventName.Value ?? "";
+        if (provider.TryGetEventTicketCurrencyDef(out var eventTicketDef))
+        {
+            ticketCost = Math.Max(
+                1L,
+                eventTicketDef?.TicketsPerGame ?? 1
+            );
+            var ticketDefId =
+                eventTicketDef?.TicketCurrencyDefId?.Key ?? "";
+            if (walletTicketCurrencies != null)
+            {
+                foreach (var pair in walletTicketCurrencies)
+                {
+                    if (
+                        pair.Key?.Key == ticketDefId
+                        || (
+                            eventName.Length > 0
+                            && pair.Value?.EventId == eventName
+                        )
+                    )
+                    {
+                        tickets =
+                            pair.Value?.GetCurrentCurrencyAmount() ?? 0L;
+                        ticketResolved = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (
+            !ticketResolved
+            && ticketProvider != null
+            && ticketProvider.TryGetTicketCurrency(out var ticket)
+            && ticket != null
+        )
+        {
+            tickets = ticket.GetCurrentCurrencyAmount();
+            ticketCost = Math.Max(
+                1L,
+                ticketProvider.TicketCost.Value
+            );
+            ticketResolved = true;
+        }
+        if (ticketResolved)
+        {
+            hasEnoughTickets = tickets >= ticketCost;
+        }
+        var equippedGroupId =
+            groupsProvider?.EquippedDeckGroupId.Value?.Key ?? "";
+        var equippedDeckId = "";
+        if (
+            deckGroups != null
+            && equippedGroupId.Length > 0
+        )
+        {
+            for (var index = 0; index < deckGroups.Count; index++)
+            {
+                var group = deckGroups[index];
+                if (group?.DefId.Value?.Key == equippedGroupId)
+                {
+                    equippedDeckId =
+                        group.EquippedDeckId.Value ?? "";
+                    break;
+                }
+            }
+        }
+
+        return "OK " + JsonSerializer.Serialize(
+            new Dictionary<string, object?>
+            {
+                ["available"] = true,
+                ["event_name"] =
+                    eventName,
+                ["tickets"] = tickets,
+                ["ticket_cost"] = ticketCost,
+                ["has_enough_tickets"] = hasEnoughTickets,
+                ["equipped_deck_group"] = equippedGroupId,
+                ["equipped_deck_id"] = equippedDeckId,
+                ["missions"] = missions,
+                ["deck_groups"] = deckGroupPayloads,
+                ["milestones"] = milestonePayloads,
+                ["reward_track_open"] = rewardTrackOpen,
+            }
+        );
+    }
+
+    private static ObservableMission? FindTeamClashMission(
+        CustomGameEventDataProvider provider,
+        string missionId
+    )
+    {
+        if (!provider.TryGetObservableMissionGroup(out var missionGroup))
+        {
+            return null;
+        }
+        var lists = new[]
+        {
+            missionGroup?.SubMissions,
+            missionGroup?.MainMissions,
+        };
+        for (var listIndex = 0; listIndex < lists.Length; listIndex++)
+        {
+            var missions = lists[listIndex];
+            if (missions == null)
+            {
+                continue;
+            }
+            for (var index = 0; index < missions.Count; index++)
+            {
+                var observable = missions[index];
+                var mission = observable?.Mission.Value;
+                if (
+                    mission != null
+                    && (
+                        mission.Id == missionId
+                        || observable?.Id.Value == missionId
+                    )
+                )
+                {
+                    return observable;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string ClaimTeamClashMission(string missionId)
+    {
+        var provider = FindCustomGameEventProvider();
+        if (provider == null)
+        {
+            return "ERR Team Clash event provider not available";
+        }
+        var observable = FindTeamClashMission(provider, missionId);
+        if (observable == null)
+        {
+            return $"ERR Team Clash mission {missionId} not found";
+        }
+        if (observable.Claimed.Value)
+        {
+            return $"OK already claimed {missionId}";
+        }
+        if (!observable.Fulfilled.Value)
+        {
+            return $"ERR Team Clash mission {missionId} is not complete";
+        }
+        if (!observable.CanClaim.Value)
+        {
+            return $"ERR Team Clash mission {missionId} is not claimable yet";
+        }
+        observable.ClaimReward();
+        return $"OK claiming {missionId}";
+    }
+
+    private static string ClaimTeamClashReward(int milestoneIndex)
+    {
+        var cells = Resources.FindObjectsOfTypeAll<MilestoneCellView>();
+        for (var index = 0; index < cells.Length; index++)
+        {
+            var cell = cells[index];
+            if (cell == null || !cell.gameObject.activeInHierarchy)
+            {
+                continue;
+            }
+            var data = cell.DataProvider;
+            if (
+                data == null
+                || data.Index.Value != milestoneIndex
+            )
+            {
+                continue;
+            }
+            if (data.Claimed.Value)
+            {
+                return $"OK already claimed reward {milestoneIndex}";
+            }
+            if (!data.Claimable.Value)
+            {
+                return
+                    $"ERR Team Clash reward {milestoneIndex} is not claimable";
+            }
+            Button? rewardButton = null;
+            var cellButtons = cell.GetComponentsInChildren<Button>(true);
+            for (
+                var buttonIndex = 0;
+                buttonIndex < cellButtons.Length;
+                buttonIndex++
+            )
+            {
+                var button = cellButtons[buttonIndex];
+                if (
+                    button == null
+                    || !button.gameObject.activeInHierarchy
+                    || !button.IsInteractable()
+                )
+                {
+                    continue;
+                }
+                var path = HierarchyPath(button.transform);
+                if (
+                    path.IndexOf(
+                        "RewardsAnchor",
+                        StringComparison.OrdinalIgnoreCase
+                    ) >= 0
+                )
+                {
+                    rewardButton = button;
+                    break;
+                }
+                rewardButton ??= button;
+            }
+            if (rewardButton == null)
+            {
+                return (
+                    $"ERR Team Clash reward {milestoneIndex} "
+                    + "has no interactive reward button"
+                );
+            }
+            rewardButton.onClick.Invoke();
+            return (
+                $"OK clicking reward {milestoneIndex} "
+                + HierarchyPath(rewardButton.transform)
+            );
+        }
+        return
+            $"ERR Team Clash reward {milestoneIndex} cell is not ready";
+    }
+
+    private static string CloseTeamClashRewardTrack()
+    {
+        var tracks =
+            Resources.FindObjectsOfTypeAll<CustomGameMilestoneTrackView>();
+        for (var index = 0; index < tracks.Length; index++)
+        {
+            var track = tracks[index];
+            if (track == null || !track.gameObject.activeInHierarchy)
+            {
+                continue;
+            }
+            track.Close();
+            return "OK closing Team Clash reward track";
+        }
+        return "OK Team Clash reward track already closed";
+    }
+
+    private static string SelectTeamClashGroup(string targetGroup)
+    {
+        if (targetGroup.Length == 0)
+        {
+            return "ERR Team Clash deck group is empty";
+        }
+        var loaders =
+            Resources.FindObjectsOfTypeAll<
+                DeckGroupSelectableButtonLoaderView
+            >();
+        for (var index = 0; index < loaders.Length; index++)
+        {
+            var loader = loaders[index];
+            if (loader == null || !loader.gameObject.activeInHierarchy)
+            {
+                continue;
+            }
+            var groupId =
+                loader._deckGroup?.DefId.Value?.Key ?? "";
+            if (groupId != targetGroup)
+            {
+                continue;
+            }
+            loader.Select();
+            return $"OK selected Team Clash group {groupId}";
+        }
+        return "ERR Team Clash deck selection dialog is not open";
+    }
+
+    private static string SelectTeamClashDeck(string targetGroup)
+    {
+        var provider = FindCustomGameEventProvider();
+        if (provider == null)
+        {
+            return "ERR Team Clash event provider not available";
+        }
+        if (targetGroup.Length == 0)
+        {
+            return "ERR Team Clash deck group is empty";
+        }
+        var groups = provider.DeckGroups.Value?.DeckGroups;
+        var targetDeckId = "";
+        if (groups != null)
+        {
+            for (var index = 0; index < groups.Count; index++)
+            {
+                var group = groups[index];
+                if (group?.DefId.Value?.Key != targetGroup)
+                {
+                    continue;
+                }
+                var slots = group.DeckSlots;
+                if (slots == null)
+                {
+                    break;
+                }
+                for (var slotIndex = 0;
+                    slotIndex < slots.Count;
+                    slotIndex++)
+                {
+                    var slotId =
+                        slots[slotIndex]?.DeckSlotDefId.Value?.Key ?? "";
+                    if (
+                        slotId.IndexOf(
+                            "Precon",
+                            StringComparison.OrdinalIgnoreCase
+                        ) >= 0
+                        || slotId.IndexOf(
+                            "Prebuilt",
+                            StringComparison.OrdinalIgnoreCase
+                        ) >= 0
+                    )
+                    {
+                        targetDeckId =
+                            slots[slotIndex]?.DeckId.Value ?? "";
+                        break;
+                    }
+                }
+                break;
+            }
+        }
+        if (targetDeckId.Length == 0)
+        {
+            return $"ERR Team Clash group {targetGroup} has no prebuilt deck";
+        }
+        var tabs = Resources.FindObjectsOfTypeAll<DeckTabView>();
+        for (var index = 0; index < tabs.Length; index++)
+        {
+            var tab = tabs[index];
+            if (
+                tab == null
+                || !tab.gameObject.activeInHierarchy
+                || tab._deckId != targetDeckId
+            )
+            {
+                continue;
+            }
+            tab.Select();
+            return $"OK selected Team Clash deck {targetDeckId}";
+        }
+        return "ERR Team Clash prebuilt deck tab is not ready";
     }
 
     private static string GrabClanBounty(string missionId)
