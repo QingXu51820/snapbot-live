@@ -987,6 +987,7 @@ internal sealed class MainForm : Form
         {
             SaveLauncherSettings();
             UpdateReadiness();
+            LogClanBountyCompatibilityWarning();
         };
         _strategyCombo.SelectedIndexChanged += (_, _) => UpdateReadiness();
         _autoClanBounties.CheckedChanged += (_, _) =>
@@ -994,15 +995,7 @@ internal sealed class MainForm : Form
             UpdateTaskBindingVisibility();
             SaveLauncherSettings();
             UpdateReadiness();
-            if (
-                _autoClanBounties.Checked
-                && (_modeCombo.SelectedItem as Choice<string>)?.Value
-                    == "ai-test")
-            {
-                AppendLog(
-                    "自动联盟任务仅支持天梯和征服；请切换模式。",
-                    LogKind.Warning);
-            }
+            LogClanBountyCompatibilityWarning();
         };
         _alwaysOnTop.CheckedChanged += (_, _) => TopMost = _alwaysOnTop.Checked;
         _startButton.Click += (_, _) => StartRun();
@@ -1582,6 +1575,7 @@ internal sealed class MainForm : Form
                 new Choice<string>("试炼之地", "ai-test"),
                 new Choice<string>("天梯", "ranked"),
                 new Choice<string>("大竞技场", "grand-arena"),
+                new Choice<string>("团队对决（自动任务）", "team-clash"),
                 new Choice<string>("白银场", "conquest-silver"),
                 new Choice<string>("黄金场", "conquest-gold"),
                 new Choice<string>("无限场", "conquest-infinite"),
@@ -2395,10 +2389,7 @@ internal sealed class MainForm : Form
         }
         if (
             _autoClanBounties.Checked
-            && mode.Value != "ranked"
-            && !mode.Value.StartsWith(
-                "conquest-",
-                StringComparison.OrdinalIgnoreCase)
+            && !SupportsClanBounties(mode.Value)
         )
         {
             MessageBox.Show(
@@ -2933,10 +2924,7 @@ internal sealed class MainForm : Form
         var mode = (_modeCombo.SelectedItem as Choice<string>)?.Value;
         if (
             _autoClanBounties.Checked
-            && mode != "ranked"
-            && !(mode ?? "").StartsWith(
-                "conquest-",
-                StringComparison.OrdinalIgnoreCase))
+            && !SupportsClanBounties(mode))
         {
             return false;
         }
@@ -2950,6 +2938,27 @@ internal sealed class MainForm : Form
             && strategy.Usable != false
             && File.Exists(strategy.DeckPath)
             && File.Exists(strategy.Checkpoint);
+    }
+
+    private static bool SupportsClanBounties(string? mode) =>
+        string.Equals(mode, "ranked", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(mode, "ai-test", StringComparison.OrdinalIgnoreCase)
+        || (mode ?? "").StartsWith(
+            "conquest-",
+            StringComparison.OrdinalIgnoreCase);
+
+    private void LogClanBountyCompatibilityWarning()
+    {
+        var mode = (_modeCombo.SelectedItem as Choice<string>)?.Value;
+        if (
+            _autoClanBounties.Checked
+            && mode is not null
+            && !SupportsClanBounties(mode))
+        {
+            AppendLog(
+                "自动联盟任务仅支持天梯、试炼之地和征服；团队对决模式会自动处理团队任务。",
+                LogKind.Warning);
+        }
     }
 
     private bool TaskBindingsReady()
