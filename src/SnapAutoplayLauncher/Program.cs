@@ -268,6 +268,7 @@ internal sealed class MainForm : Form
     private readonly Button _pauseButton = new();
     private readonly Button _continueButton = new();
     private readonly Button _claimCollectionRewardsButton = new();
+    private readonly Button _claimBattlepassButton = new();
     private readonly Button _refreshButton = new();
     private readonly Button _clearStatsButton = new();
     private readonly RichTextBox _logBox = new();
@@ -680,6 +681,14 @@ internal sealed class MainForm : Form
         _claimCollectionRewardsButton.AccessibleDescription =
             "领取收藏等级道路上的可用奖励；获得卡牌或变体后自动关闭展示弹窗。";
         grid.Controls.Add(_claimCollectionRewardsButton);
+        ConfigureButton(
+            _claimBattlepassButton,
+            "领取通行证全部箱子",
+            Blue,
+            ColorTranslator.FromHtml("#0F172A"),
+            38);
+        _claimBattlepassButton.Margin = new Padding(0, 2, 0, 10);
+        grid.Controls.Add(_claimBattlepassButton);
         grid.Controls.Add(BuildStatsStrip());
 
         card.Controls.Add(grid);
@@ -1116,6 +1125,7 @@ internal sealed class MainForm : Form
         _continueButton.Click += (_, _) => RequestContinue();
         _claimCollectionRewardsButton.Click +=
             (_, _) => StartCollectionRewardClaim();
+        _claimBattlepassButton.Click += (_, _) => StartBattlepassClaim();
         _refreshButton.Click += (_, _) => RefreshOptions();
         _clearStatsButton.Click += (_, _) => ClearMatchStats();
         _editPlanButton.Click += (_, _) => EditPlan();
@@ -2762,6 +2772,59 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void StartBattlepassClaim()
+    {
+        if (_process is not null || _projectRoot is null)
+        {
+            return;
+        }
+        if (!ConfirmControlFile(
+                _stopFile,
+                "检测到上次留下的 STOP 文件。清除停止标记并领取通行证箱子吗？")
+            || !ConfirmControlFile(
+                _pauseFile,
+                "检测到 PAUSE 文件。清除暂停标记并领取通行证箱子吗？"))
+        {
+            return;
+        }
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _pythonPath,
+            WorkingDirectory = _projectRoot,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        startInfo.Environment["PYTHONUTF8"] = "1";
+        foreach (var argument in new[]
+                 {
+                     "-m", "snapbot.cli", "claim-battlepass",
+                 })
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+        var process = new Process
+        {
+            StartInfo = startInfo,
+            EnableRaisingEvents = true,
+        };
+        process.OutputDataReceived += (_, eventArgs) =>
+            QueueProcessLine(eventArgs.Data, false);
+        process.ErrorDataReceived += (_, eventArgs) =>
+            QueueProcessLine(eventArgs.Data, true);
+        process.Exited += (_, _) => QueueProcessExit(process);
+        _activeProcessName = "通行证奖励领取";
+        process.Start();
+        _process = process;
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        SetRunningState(true);
+        SetStatus("领取通行证箱子", Amber);
+    }
+
     private void QueryCardSuggestions()
     {
         _cardLookupTimer.Stop();
@@ -3616,6 +3679,7 @@ internal sealed class MainForm : Form
         _claimLoginRewards.Enabled = !running;
         _cardLockNames.Enabled = !running;
         _claimCollectionRewardsButton.Enabled = !running;
+        _claimBattlepassButton.Enabled = !running;
         _autoClanBounties.Enabled = !running;
         _allowSkillTasks.Enabled = !running;
         _allowActivateTasks.Enabled = !running;
@@ -3667,9 +3731,7 @@ internal sealed class MainForm : Form
         }
         var strategy = _strategyCombo.SelectedItem as StrategyOption;
         var mode = (_modeCombo.SelectedItem as Choice<string>)?.Value;
-        if (
-            _autoClanBounties.Checked
-            && !SupportsClanBounties(mode))
+        if (_autoClanBounties.Checked && !SupportsClanBounties(mode))
         {
             return false;
         }
@@ -3701,7 +3763,7 @@ internal sealed class MainForm : Form
             && !SupportsClanBounties(mode))
         {
             AppendLog(
-                "自动联盟任务仅支持天梯、试炼之地和征服；团队对决模式会自动处理团队任务。",
+                "自动联盟任务仅支持试炼之地、天梯和征服；请切换模式。",
                 LogKind.Warning);
         }
     }

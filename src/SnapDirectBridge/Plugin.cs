@@ -18,6 +18,7 @@ using CubeUnity.App.GameMode;
 using CubeUnity.App.State;
 using CubeUnity.App.State.ViewModels;
 using CubeUnity.App.View;
+using CubeUnity.App.View.BattlePass;
 using CubeUnity.Ui;
 using Cube.Common;
 using CubeDef;
@@ -185,6 +186,8 @@ public sealed class BridgeBehaviour : MonoBehaviour
                 return ListButtons();
             case "CARDSHOP":
                 return DescribeCardShop();
+            case "BATTLEPASSCACHES":
+                return BattlePassCaches();
             case "DIALOGS":
                 return ListDialogs();
             case "OVERLAYS":
@@ -1259,6 +1262,37 @@ public sealed class BridgeBehaviour : MonoBehaviour
         return $"ERR UI path not found: {pathQuery}";
     }
 
+    private static string BattlePassCaches()
+    {
+        var entries = new List<object>();
+        var views = Resources.FindObjectsOfTypeAll<BattlePassLevelView>();
+        for (var index = 0; index < views.Length; index++)
+        {
+            var view = views[index];
+            if (
+                view == null
+                || !view.gameObject.activeInHierarchy
+                || view._Button == null
+                || view._claimed
+                || view._isLocked
+                || !view._isClaimable
+                || !view._Button.IsInteractable()
+            )
+            {
+                continue;
+            }
+            entries.Add(
+                new
+                {
+                    button_id = view._Button.GetInstanceID(),
+                    level = view._level,
+                    path = HierarchyPath(view.transform),
+                }
+            );
+        }
+        return "OK " + JsonSerializer.Serialize(entries);
+    }
+
     private static string DescribeCardShop()
     {
         var typedOffers = new List<object>();
@@ -1658,6 +1692,11 @@ public sealed class BridgeBehaviour : MonoBehaviour
                     "tile_base",
                     StringComparison.OrdinalIgnoreCase
                 ) >= 0;
+            var isChapterTile =
+                path.IndexOf(
+                    "tile_chapter_base",
+                    StringComparison.OrdinalIgnoreCase
+                ) >= 0;
             var isWeeklyMilestone =
                 path.IndexOf(
                     "ReactiveWeeklyMissionGroupView",
@@ -1667,7 +1706,7 @@ public sealed class BridgeBehaviour : MonoBehaviour
                     "RewardsAnchor",
                     StringComparison.OrdinalIgnoreCase
                 ) >= 0;
-            if (!isMissionTile && !isWeeklyMilestone)
+            if (!isMissionTile && !isWeeklyMilestone && !isChapterTile)
             {
                 continue;
             }
