@@ -178,6 +178,11 @@ public sealed class BridgeBehaviour : MonoBehaviour
                 return Locations(controller);
             case "BATTLE":
                 return BattleState(controller);
+            case "MATCHRESULT":
+                return BattleState(
+                    controller,
+                    allowInactiveController: true
+                );
             case "SPECIAL":
                 return SpecialState(controller);
             case "ENDTURN":
@@ -367,9 +372,12 @@ public sealed class BridgeBehaviour : MonoBehaviour
         return "OK " + string.Join(",", entries);
     }
 
-    private static string BattleState(GameViewController? controller)
+    private static string BattleState(
+        GameViewController? controller,
+        bool allowInactiveController = false
+    )
     {
-        if (controller == null)
+        if (controller == null && !allowInactiveController)
         {
             return "ERR controller not active";
         }
