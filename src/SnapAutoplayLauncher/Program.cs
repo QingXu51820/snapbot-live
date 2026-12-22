@@ -159,8 +159,19 @@ internal sealed class LauncherSettings
     public int Version { get; set; } = 1;
     public string LastMode { get; set; } = "ai-test";
     public bool TaskModeEnabled { get; set; }
+    public bool AllowSkillTasks { get; set; }
+    public bool AllowActivateTasks { get; set; }
+    public List<DesiredCardSetting> DesiredCards { get; set; } = [];
     public Dictionary<string, TaskDeckBindingSetting> TaskBindings { get; set; } =
         new(StringComparer.OrdinalIgnoreCase);
+    public LauncherPlanDocument Plan { get; set; } = new();
+    public bool UsePlan { get; set; }
+}
+
+internal sealed class DesiredCardSetting
+{
+    public string CardDefId { get; set; } = "";
+    public string DisplayName { get; set; } = "";
 }
 
 internal sealed class MatchStats
@@ -171,6 +182,8 @@ internal sealed class MatchStats
     public int CubeMatches { get; set; }
     public bool CubeStatsKnown { get; set; }
     public int ProcessedThrough { get; set; }
+    public HashSet<string> ProcessedFiles { get; set; } =
+        new(StringComparer.OrdinalIgnoreCase);
 }
 
 internal sealed class SurfacePanel : Panel
@@ -214,13 +227,13 @@ internal sealed class MainForm : Form
 
     private readonly string? _projectRoot;
     private readonly string _pythonPath;
-    private readonly string? _bridgeDll;
     private readonly string _runsRoot;
     private readonly string _modelsRoot;
     private readonly string _autoplayRoot;
     private readonly string _stopFile;
     private readonly string _pauseFile;
     private readonly string _launcherSettingsPath;
+    private CardNameIndex _cardNameIndex = null!;
 
     private readonly ComboBox _modeCombo = new();
     private readonly ComboBox _strategyCombo = new();
@@ -233,7 +246,17 @@ internal sealed class MainForm : Form
     private readonly CheckBox _claimMissionRewards = new();
     private readonly CheckBox _claimShopRewards = new();
     private readonly CheckBox _claimTokenRewards = new();
+    private readonly CheckBox _claimLoginRewards = new();
+    private readonly TextBox _cardLockNames = new();
+    private readonly FlowLayoutPanel _cardChipsPanel = new();
+    private readonly ListBox _cardSuggestionList = new();
+    private readonly Label _cardSuggestionEmpty = new();
     private readonly CheckBox _autoClanBounties = new();
+    private readonly CheckBox _allowSkillTasks = new();
+    private readonly CheckBox _allowActivateTasks = new();
+    private readonly CheckBox _usePlan = new();
+    private readonly Button _editPlanButton = new();
+    private readonly Label _planSummaryLabel = new();
     private readonly TableLayoutPanel _taskBindingPanel = new();
     private readonly Dictionary<string, ComboBox> _taskDeckCombos =
         new(StringComparer.OrdinalIgnoreCase);
@@ -259,6 +282,10 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _statsTimer = new()
     {
         Interval = 1500,
+    };
+    private readonly System.Windows.Forms.Timer _cardLookupTimer = new()
+    {
+        Interval = 300,
     };
 
     private Process? _process;
@@ -293,12 +320,9 @@ internal sealed class MainForm : Form
         KeyPreview = true;
 
         _projectRoot = FindProjectRoot();
-        _pythonPath =
-            Environment.GetEnvironmentVariable("SNAPBOT_PYTHON")
-            ?? (_projectRoot is null
-                ? ""
-                : Path.Combine(_projectRoot, ".venv", "Scripts", "python.exe"));
-        _bridgeDll = FindBridgeDll();
+        _pythonPath = _projectRoot is null
+            ? ""
+            : Path.Combine(_projectRoot, ".venv", "Scripts", "python.exe");
         _runsRoot = _projectRoot is null
             ? ""
             : Path.Combine(_projectRoot, "runs");
@@ -310,6 +334,11 @@ internal sealed class MainForm : Form
         _launcherSettingsPath = Path.Combine(
             _runsRoot,
             "launcher-settings.json");
+        if (_projectRoot is not null)
+        {
+            _cardNameIndex = CardNameIndex.Load(
+                Path.Combine(_projectRoot, "configs", "card-name-index.json"));
+        }
 
         BuildLayout();
         BindEvents();
@@ -516,6 +545,18 @@ internal sealed class MainForm : Form
         _autoClanBounties.AccessibleDescription =
             "保持最多三个联盟任务；每一项完成后领取并补充同类任务。";
         grid.Controls.Add(_autoClanBounties);
+        ConfigureCheckBox(
+            _allowSkillTasks,
+            "允许接取并完成技能任务");
+        _allowSkillTasks.AccessibleDescription =
+            "默认关闭；关闭时完全不接取技能任务。开启后按与普通任务相同的规则参与选择，不额外提高优先级。";
+        grid.Controls.Add(_allowSkillTasks);
+        ConfigureCheckBox(
+            _allowActivateTasks,
+            "允许接取并完成激活任务");
+        _allowActivateTasks.AccessibleDescription =
+            "默认关闭；关闭时完全不接取激活任务。开启后按与普通任务相同的规则参与选择，不额外提高优先级。";
+        grid.Controls.Add(_allowActivateTasks);
         _taskBindingPanel.Dock = DockStyle.Fill;
         _taskBindingPanel.AutoSize = true;
         _taskBindingPanel.BackColor = Color.Transparent;
@@ -531,6 +572,28 @@ internal sealed class MainForm : Form
         AddTaskBindingRow("fill", "铺场");
         AddTaskBindingRow("any", "任意");
         grid.Controls.Add(_taskBindingPanel);
+
+        AddSectionHeader(grid, "按阶段执行");
+        ConfigureCheckBox(_usePlan, "使用编排计划代替上面的单模式启动配置");
+        _usePlan.AccessibleDescription =
+            "按顺序运行多个模式；每局结束后再决定继续、切换或检查任务刷新。";
+        grid.Controls.Add(_usePlan);
+        _planSummaryLabel.ForeColor = MutedText;
+        _planSummaryLabel.AutoSize = true;
+        _planSummaryLabel.MaximumSize = new Size(470, 0);
+        _planSummaryLabel.Margin = new Padding(0, 4, 0, 6);
+        _planSummaryLabel.Text = "尚未编排阶段";
+        grid.Controls.Add(_planSummaryLabel);
+        ConfigureButton(
+            _editPlanButton,
+            "编辑自动对战计划",
+            Blue,
+            ColorTranslator.FromHtml("#0F172A"),
+            36);
+        _editPlanButton.Margin = new Padding(0, 2, 0, 10);
+        _editPlanButton.AccessibleDescription =
+            "选择每个阶段的模式、目标、策略、卡组和刷新检查。";
+        grid.Controls.Add(_editPlanButton);
 
         AddSectionHeader(grid, "奖励领取");
         ConfigureCheckBox(
@@ -557,6 +620,55 @@ internal sealed class MainForm : Form
             "每天 3:05 后，在自动对战启动时或下一局结束时领取免费代币奖励。";
         grid.Controls.Add(_claimTokenRewards);
 
+        ConfigureCheckBox(
+            _claimLoginRewards,
+            "自动领取活动登录奖励并关闭活动提示");
+        _claimLoginRewards.Checked = true;
+        _claimLoginRewards.AccessibleDescription =
+            "只识别 LoginBonus 活动奖励面板：领取可领取奖励后关闭该面板；不会关闭普通弹窗。";
+        grid.Controls.Add(_claimLoginRewards);
+        var cardLockLabel = FieldLabel("输入卡名加入换卡心愿单；自动监视 03:00 / 11:00 / 19:00 轮换");
+        grid.Controls.Add(cardLockLabel);
+        _cardLockNames.PlaceholderText =
+            "输入一张卡名后按 Enter，例如：黑天鹅";
+        _cardLockNames.BackColor = FieldBackground;
+        _cardLockNames.ForeColor = Foreground;
+        _cardLockNames.BorderStyle = BorderStyle.FixedSingle;
+        _cardLockNames.Dock = DockStyle.Fill;
+        _cardLockNames.Height = 30;
+        _cardLockNames.Margin = new Padding(0, 3, 0, 5);
+        grid.Controls.Add(_cardLockNames);
+        _cardChipsPanel.Dock = DockStyle.Fill;
+        _cardChipsPanel.AutoSize = true;
+        _cardChipsPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        _cardChipsPanel.WrapContents = true;
+        _cardChipsPanel.BackColor = Color.Transparent;
+        _cardChipsPanel.Margin = new Padding(0, 2, 0, 6);
+        grid.Controls.Add(_cardChipsPanel);
+        _cardSuggestionList.Height = 142;
+        _cardSuggestionList.Dock = DockStyle.Fill;
+        _cardSuggestionList.Visible = false;
+        _cardSuggestionList.BackColor = FieldBackground;
+        _cardSuggestionList.ForeColor = Foreground;
+        _cardSuggestionList.BorderStyle = BorderStyle.FixedSingle;
+        _cardSuggestionList.IntegralHeight = false;
+        _cardSuggestionList.HorizontalScrollbar = true;
+        _cardSuggestionList.Margin = new Padding(0, 0, 0, 6);
+        grid.Controls.Add(_cardSuggestionList);
+        grid.Controls.SetChildIndex(
+            _cardSuggestionList,
+            grid.Controls.GetChildIndex(_cardLockNames) + 1);
+        _cardSuggestionEmpty.Text = "没有找到相关基础卡";
+        _cardSuggestionEmpty.ForeColor = MutedText;
+        _cardSuggestionEmpty.Dock = DockStyle.Fill;
+        _cardSuggestionEmpty.AutoSize = true;
+        _cardSuggestionEmpty.MaximumSize = new Size(300, 0);
+        _cardSuggestionEmpty.Visible = false;
+        _cardSuggestionEmpty.Margin = new Padding(0, 2, 0, 6);
+        grid.Controls.Add(_cardSuggestionEmpty);
+        grid.Controls.SetChildIndex(
+            _cardSuggestionEmpty,
+            grid.Controls.GetChildIndex(_cardSuggestionList) + 1);
         ConfigureButton(
             _claimCollectionRewardsButton,
             "领取收藏树全部奖励",
@@ -1006,6 +1118,43 @@ internal sealed class MainForm : Form
             (_, _) => StartCollectionRewardClaim();
         _refreshButton.Click += (_, _) => RefreshOptions();
         _clearStatsButton.Click += (_, _) => ClearMatchStats();
+        _editPlanButton.Click += (_, _) => EditPlan();
+        _cardLockNames.KeyDown += (_, eventArgs) =>
+        {
+            if (eventArgs.KeyCode == Keys.Enter)
+            {
+                eventArgs.SuppressKeyPress = true;
+                CommitSelectedSuggestion();
+            }
+        };
+        _cardLockNames.TextChanged += (_, _) =>
+        {
+            _cardLookupTimer.Stop();
+            _cardSuggestionList.Visible = false;
+            _cardSuggestionEmpty.Visible = false;
+            var query = _cardLockNames.Text.Trim();
+            var ready = query.Length >= 2
+                || query.Any(character => character > 127);
+            if (ready && _process is null)
+            {
+                _cardLookupTimer.Start();
+            }
+        };
+        _cardLookupTimer.Tick += (_, _) =>
+        {
+            _cardLookupTimer.Stop();
+            if (_process is null && _cardLockNames.Text.Trim().Length > 0)
+            {
+                QueryCardSuggestions();
+            }
+        };
+        _cardSuggestionList.DoubleClick += (_, _) =>
+            CommitSelectedSuggestion();
+        _usePlan.CheckedChanged += (_, _) =>
+        {
+            UpdatePlanSummary();
+            UpdateReadiness();
+        };
         _logBox.KeyDown += (_, e) =>
         {
             if (e.Control && e.KeyCode == Keys.A)
@@ -1105,7 +1254,12 @@ internal sealed class MainForm : Form
                     ProcessedThrough = ReadInt(
                         root,
                         "processed_through"),
+                    ProcessedFiles = ReadStringSet(
+                        root,
+                        "processed_files"),
                 };
+                _stats.ProcessedFiles ??= new(
+                    StringComparer.OrdinalIgnoreCase);
             }
             else
             {
@@ -1113,6 +1267,7 @@ internal sealed class MainForm : Form
                 {
                     CubeStatsKnown = true,
                     ProcessedThrough = CurrentMaxMatchIndex(),
+                    ProcessedFiles = CurrentMatchFileIdentities(),
                 };
                 SaveMatchStats();
             }
@@ -1146,14 +1301,13 @@ internal sealed class MainForm : Form
         var changed = false;
         try
         {
-            var matches = Directory
-                .EnumerateFiles(
-                    _autoplayRoot,
-                    "match-*.json",
-                    SearchOption.TopDirectoryOnly)
-                .Select(path => (Path: path, Index: MatchFileIndex(path)))
-                .Where(item => item.Index > _stats.ProcessedThrough)
-                .OrderBy(item => item.Index);
+            var matches = EnumerateMatchFiles()
+                .Select(path => (
+                    Path: path,
+                    Index: MatchFileIndex(path),
+                    Identity: MatchFileIdentity(path)))
+                .Where(item => !IsProcessedMatch(item.Path, item.Index, item.Identity))
+                .OrderBy(item => item.Identity, StringComparer.Ordinal);
             foreach (var match in matches)
             {
                 try
@@ -1183,7 +1337,13 @@ internal sealed class MainForm : Form
                             }
                         }
                     }
-                    _stats.ProcessedThrough = match.Index;
+                    _stats.ProcessedFiles.Add(match.Identity);
+                    if (IsLegacyTopLevelMatch(match.Path))
+                    {
+                        _stats.ProcessedThrough = Math.Max(
+                            _stats.ProcessedThrough,
+                            match.Index);
+                    }
                     changed = true;
                 }
                 catch (JsonException)
@@ -1228,6 +1388,7 @@ internal sealed class MainForm : Form
         {
             CubeStatsKnown = true,
             ProcessedThrough = CurrentMaxMatchIndex(),
+            ProcessedFiles = CurrentMatchFileIdentities(),
         };
         _statsLoaded = true;
         SaveMatchStats();
@@ -1254,6 +1415,9 @@ internal sealed class MainForm : Form
                     ? _stats.CubeMatches
                     : (int?)null,
                 processed_through = _stats.ProcessedThrough,
+                processed_files = _stats.ProcessedFiles
+                    .OrderBy(value => value, StringComparer.Ordinal)
+                    .ToArray(),
             },
             new JsonSerializerOptions
             {
@@ -1391,6 +1555,85 @@ internal sealed class MainForm : Form
             .Max();
     }
 
+    private bool IsProcessedMatch(
+        string path,
+        int index,
+        string identity)
+    {
+        if (_stats.ProcessedFiles.Contains(identity))
+        {
+            return true;
+        }
+        return IsLegacyTopLevelMatch(path)
+            && index > 0
+            && index <= _stats.ProcessedThrough;
+    }
+
+    private bool IsLegacyTopLevelMatch(string path) =>
+        string.Equals(
+            Path.GetDirectoryName(Path.GetFullPath(path)),
+            Path.GetFullPath(_autoplayRoot),
+            StringComparison.OrdinalIgnoreCase);
+
+    private string MatchFileIdentity(string path) =>
+        Path.GetRelativePath(_autoplayRoot, path)
+            .Replace('\\', '/');
+
+    private HashSet<string> CurrentMatchFileIdentities() =>
+        EnumerateMatchFiles()
+            .Where(path => !IsLegacyTopLevelMatch(path))
+            .Select(MatchFileIdentity)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private IEnumerable<string> EnumerateMatchFiles()
+    {
+        foreach (var path in Directory.EnumerateFiles(
+                     _autoplayRoot,
+                     "match-*.json",
+                     SearchOption.TopDirectoryOnly))
+        {
+            yield return path;
+        }
+        var plansRoot = Path.Combine(_autoplayRoot, "plans");
+        foreach (var directoryName in new[] { "current", "runs" })
+        {
+            var directory = Path.Combine(plansRoot, directoryName);
+            if (!Directory.Exists(directory))
+            {
+                continue;
+            }
+            foreach (var path in Directory.EnumerateFiles(
+                         directory,
+                         "match-*.json",
+                         SearchOption.AllDirectories))
+            {
+                yield return path;
+            }
+        }
+    }
+
+    private static HashSet<string> ReadStringSet(
+        JsonElement root,
+        string name)
+    {
+        var values = new HashSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+        if (!root.TryGetProperty(name, out var array)
+            || array.ValueKind != JsonValueKind.Array)
+        {
+            return values;
+        }
+        foreach (var item in array.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                values.Add(item.GetString()!);
+            }
+        }
+        return values;
+    }
+
     private static int MatchFileIndex(string path)
     {
         var stem = Path.GetFileNameWithoutExtension(path);
@@ -1460,12 +1703,27 @@ internal sealed class MainForm : Form
                 _settings.TaskBindings ??
                     new Dictionary<string, TaskDeckBindingSetting>(),
                 StringComparer.OrdinalIgnoreCase);
+            _settings.Plan ??= new LauncherPlanDocument();
+            _settings.Plan.Stages ??= [];
+            _settings.DesiredCards ??= [];
+            foreach (var stage in _settings.Plan.Stages)
+            {
+                if (stage.Goal.Kind is not ("task" or "consume_resource"))
+                {
+                    stage.RefreshCheck = false;
+                }
+            }
             _lastSelectedMode = string.IsNullOrWhiteSpace(
                 _settings.LastMode)
                 ? "ai-test"
                 : _settings.LastMode;
             _autoClanBounties.Checked = _settings.TaskModeEnabled;
+            _allowSkillTasks.Checked = _settings.AllowSkillTasks;
+            _allowActivateTasks.Checked = _settings.AllowActivateTasks;
+            _usePlan.Checked = _settings.UsePlan;
             UpdateTaskBindingVisibility();
+            UpdatePlanSummary();
+            RefreshCardChips();
         }
         catch (Exception exc)
         {
@@ -1482,6 +1740,8 @@ internal sealed class MainForm : Form
     private void UpdateTaskBindingVisibility()
     {
         _taskBindingPanel.Visible = _autoClanBounties.Checked;
+        _allowSkillTasks.Visible = _autoClanBounties.Checked;
+        _allowActivateTasks.Visible = _autoClanBounties.Checked;
     }
 
     private void SaveLauncherSettings()
@@ -1498,6 +1758,12 @@ internal sealed class MainForm : Form
         _settings.Version = 1;
         _settings.LastMode = mode;
         _settings.TaskModeEnabled = _autoClanBounties.Checked;
+        _settings.AllowSkillTasks =
+            _autoClanBounties.Checked && _allowSkillTasks.Checked;
+        _settings.AllowActivateTasks =
+            _autoClanBounties.Checked && _allowActivateTasks.Checked;
+        _settings.UsePlan = _usePlan.Checked;
+        _settings.Plan ??= new LauncherPlanDocument();
         var bindings = new Dictionary<string, TaskDeckBindingSetting>(
             _settings.TaskBindings,
             StringComparer.OrdinalIgnoreCase);
@@ -2360,6 +2626,403 @@ internal sealed class MainForm : Form
         UpdateControlButtons();
     }
 
+    private void EditPlan()
+    {
+        if (_process is not null)
+        {
+            return;
+        }
+        var modes = _modeCombo.Items.Cast<Choice<string>>().ToList();
+        var strategies = _strategyCombo.Items.Cast<StrategyOption>().ToList();
+        if (modes.Count == 0 || strategies.Count == 0)
+        {
+            MessageBox.Show(
+                this,
+                "请先等待模式和策略读取完成，再编辑计划。",
+                "编排自动对战",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        using var editor = new PlanEditorForm(
+            _settings.Plan,
+            modes,
+            strategies,
+            _gameDeckOptions,
+            _strategyCombo.SelectedItem as StrategyOption,
+            _deckCombo.SelectedItem as GameDeckOption,
+            (_deviceCombo.SelectedItem as Choice<string>)?.Value ?? "auto");
+        if (editor.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+        _settings.Plan = editor.Result;
+        if (_settings.Plan.Stages.Any(
+                stage => stage.Strategy.Kind == "task"))
+        {
+            _autoClanBounties.Checked = true;
+            UpdateTaskBindingVisibility();
+        }
+        _usePlan.Checked = true;
+        UpdatePlanSummary();
+        SaveLauncherSettings();
+        UpdateReadiness();
+    }
+
+    private void UpdatePlanSummary()
+    {
+        var stages = _settings.Plan?.Stages ?? [];
+        if (stages.Count == 0)
+        {
+            _planSummaryLabel.Text = "尚未编排阶段";
+            return;
+        }
+        var checks = stages.Count(stage => stage.RefreshCheck);
+        _planSummaryLabel.Text =
+            $"{_settings.Plan!.Name}：{stages.Count} 个阶段"
+            + (checks > 0
+                ? $"；{checks} 个阶段在 03:00、11:00、19:00 检查"
+                : "；未开启定时检查");
+    }
+
+    private void StartCardLock()
+    {
+        if (_process is not null)
+        {
+            MessageBox.Show(
+                this,
+                "当前有任务正在运行，请先等待或停止它。",
+                "锁定 Card 商店",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        var names = _settings.DesiredCards
+            .Select(card => card.CardDefId)
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (names.Length == 0 || _projectRoot is null)
+        {
+            MessageBox.Show(
+                this,
+                "请先通过输入框添加至少一张期望锁定的卡牌。",
+                "锁定 Card 商店",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+        var startInfo = new ProcessStartInfo
+        {
+            FileName = _pythonPath,
+            WorkingDirectory = _projectRoot,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8,
+        };
+        startInfo.Environment["PYTHONUTF8"] = "1";
+        foreach (var argument in new[]
+                 {
+                     "-m", "snapbot.cli", "card-lock",
+                     "--glossary",
+                     Path.Combine(_projectRoot, "configs", "snap-glossary.json"),
+                     "--names",
+                 }.Concat(names))
+        {
+            startInfo.ArgumentList.Add(argument);
+        }
+        try
+        {
+            var process = new Process
+            {
+                StartInfo = startInfo,
+                EnableRaisingEvents = true,
+            };
+            process.OutputDataReceived += (_, eventArgs) =>
+                QueueProcessLine(eventArgs.Data, false);
+            process.ErrorDataReceived += (_, eventArgs) =>
+                QueueProcessLine(eventArgs.Data, true);
+            process.Exited += (_, _) => QueueProcessExit(process);
+            AppendLog($"锁定 Card 商店：{string.Join("、", names)}", LogKind.Info);
+            _activeProcessName = "卡牌锁定";
+            process.Start();
+            _process = process;
+            process.BeginOutputReadLine();
+            process.BeginErrorReadLine();
+            SetRunningState(true);
+            SetStatus("锁定卡牌中", Amber);
+        }
+        catch (Exception exc)
+        {
+            _activeProcessName = "";
+            AppendLog($"启动卡牌锁定失败：{exc.Message}", LogKind.Error);
+        }
+    }
+
+    private void QueryCardSuggestions()
+    {
+        _cardLookupTimer.Stop();
+        if (_process is not null || _projectRoot is null)
+        {
+            return;
+        }
+        var query = _cardLockNames.Text.Trim();
+        if (string.IsNullOrWhiteSpace(query))
+        {
+            return;
+        }
+        var localSuggestions = _cardNameIndex.Search(query);
+        if (localSuggestions.Count == 0)
+        {
+            _cardSuggestionList.Visible = false;
+            _cardSuggestionEmpty.Text = "没有找到相关基础卡";
+            _cardSuggestionEmpty.Visible = true;
+            return;
+        }
+        _cardSuggestionEmpty.Visible = false;
+        _cardSuggestionList.BeginUpdate();
+        try
+        {
+            _cardSuggestionList.Items.Clear();
+            foreach (var suggestion in localSuggestions)
+            {
+                _cardSuggestionList.Items.Add(suggestion);
+            }
+            _cardSuggestionList.SelectedIndex = 0;
+            _cardSuggestionList.Visible = true;
+        }
+        finally
+        {
+            _cardSuggestionList.EndUpdate();
+        }
+        return;
+        try
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = _pythonPath,
+                WorkingDirectory = _projectRoot,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8,
+            };
+            startInfo.Environment["PYTHONUTF8"] = "1";
+            foreach (var argument in new[]
+                     {
+                         "-m", "snapbot.cli", "card-search",
+                         "--glossary",
+                         Path.Combine(_projectRoot, "configs", "snap-glossary.json"),
+                         "--query", query,
+                     })
+            {
+                startInfo.ArgumentList.Add(argument);
+            }
+            using var process = Process.Start(startInfo)
+                ?? throw new InvalidOperationException("无法启动卡牌查找。");
+            var output = process.StandardOutput.ReadToEnd();
+            var error = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException(error.Trim());
+            }
+            using var document = JsonDocument.Parse(output);
+            var suggestions = document.RootElement
+                .EnumerateArray()
+                .Select(item => new CardSuggestion
+                {
+                    CardDefId = ReadString(item, "card_def_id") ?? "",
+                    DisplayName = ReadString(item, "display_name") ?? "",
+                    Score = item.TryGetProperty("score", out var score)
+                        ? score.GetDouble()
+                        : 0,
+                    InCurrentShop =
+                        item.TryGetProperty("in_current_shop", out var current)
+                        && current.GetBoolean(),
+                })
+                .Where(item => item.CardDefId.Length > 0)
+                .ToList();
+            if (suggestions.Count == 0)
+            {
+                _cardSuggestionList.Visible = false;
+                _cardSuggestionEmpty.Visible = true;
+                return;
+            }
+            _cardSuggestionEmpty.Visible = false;
+            _cardSuggestionList.Items.Clear();
+            foreach (var item in suggestions)
+            {
+                _cardSuggestionList.Items.Add(item);
+            }
+            _cardSuggestionList.SelectedIndex = 0;
+            _cardSuggestionList.Visible = true;
+        }
+        catch (Exception exc)
+        {
+            _cardSuggestionList.Visible = false;
+            _cardSuggestionEmpty.Text = $"查找失败：{exc.Message}";
+            _cardSuggestionEmpty.Visible = true;
+        }
+    }
+
+    private void CommitSelectedSuggestion()
+    {
+        if (!_cardSuggestionList.Visible
+            || _cardSuggestionList.SelectedItem is not CardSuggestion selected)
+        {
+            if (_cardLockNames.Text.Trim().Length > 0)
+            {
+                QueryCardSuggestions();
+            }
+            return;
+        }
+        if (!_settings.DesiredCards.Any(card =>
+                string.Equals(
+                    card.CardDefId,
+                    selected.CardDefId,
+                    StringComparison.OrdinalIgnoreCase)))
+        {
+            _settings.DesiredCards.Add(new DesiredCardSetting
+            {
+                CardDefId = selected.CardDefId,
+                DisplayName = selected.DisplayName,
+            });
+        }
+        _cardSuggestionList.Visible = false;
+        _cardSuggestionEmpty.Visible = false;
+        _cardLockNames.Clear();
+        SaveLauncherSettings();
+        RefreshCardChips();
+    }
+
+    private void RefreshCardChips()
+    {
+        _cardChipsPanel.SuspendLayout();
+        try
+        {
+            _cardChipsPanel.Controls.Clear();
+            foreach (var card in _settings.DesiredCards)
+            {
+                var chip = new Panel
+                {
+                    AutoSize = false,
+                    BackColor = ColorTranslator.FromHtml("#1D4ED8"),
+                    Margin = new Padding(0, 2, 7, 2),
+                    Padding = new Padding(8, 3, 3, 3),
+                };
+                var label = new Label
+                {
+                    Text = card.DisplayName == card.CardDefId
+                        ? card.CardDefId
+                        : $"{card.DisplayName}\n{card.CardDefId}",
+                    ForeColor = Foreground,
+                    AutoSize = true,
+                    Margin = new Padding(0, 0, 6, 0),
+                };
+                var remove = new Button
+                {
+                    Text = "×",
+                    Tag = card.CardDefId,
+                    Width = 26,
+                    Height = 26,
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = ColorTranslator.FromHtml("#334155"),
+                    ForeColor = Foreground,
+                    Padding = Padding.Empty,
+                    Margin = Padding.Empty,
+                    AccessibleName = $"从待锁定清单移除 {card.DisplayName}",
+                };
+                remove.Click += (_, _) =>
+                {
+                    _settings.DesiredCards.RemoveAll(item =>
+                        string.Equals(
+                            item.CardDefId,
+                            card.CardDefId,
+                            StringComparison.OrdinalIgnoreCase));
+                    SaveLauncherSettings();
+                    RefreshCardChips();
+                };
+                chip.Controls.Add(label);
+                chip.Controls.Add(remove);
+                label.Location = new Point(8, 7);
+                remove.Location = new Point(label.Right + 4, 3);
+                chip.Width = remove.Right + 3;
+                chip.Height = Math.Max(34, label.Height + 10);
+                _cardChipsPanel.Controls.Add(chip);
+            }
+        }
+        finally
+        {
+            _cardChipsPanel.ResumeLayout();
+        }
+    }
+
+    private string? PlanValidationMessage()
+    {
+        var stages = _settings.Plan?.Stages ?? [];
+        if (stages.Count == 0)
+        {
+            return "请先编辑自动对战计划并添加至少一个阶段。";
+        }
+        for (var index = 0; index < stages.Count; index++)
+        {
+            var stage = stages[index];
+            if (string.IsNullOrWhiteSpace(stage.Label)
+                || string.IsNullOrWhiteSpace(stage.Mode)
+                || string.IsNullOrWhiteSpace(stage.Strategy.ModelId)
+                || string.IsNullOrWhiteSpace(stage.Strategy.DeckConfig))
+            {
+                return $"第 {index + 1} 个阶段配置不完整，请重新编辑计划。";
+            }
+            var strategy = _strategyCombo.Items
+                .Cast<StrategyOption>()
+                .FirstOrDefault(item =>
+                    item.ModelId == stage.Strategy.ModelId
+                    && string.Equals(
+                        item.DeckPath,
+                        stage.Strategy.DeckConfig,
+                        StringComparison.OrdinalIgnoreCase));
+            if (strategy is null || strategy.Usable == false
+                || !File.Exists(strategy.DeckPath)
+                || !File.Exists(strategy.Checkpoint))
+            {
+                return $"第 {index + 1} 个阶段的策略或模型当前不可用，请重新编辑计划。";
+            }
+            if (stage.Deck.Selection == "fixed"
+                && stage.Deck.GameDeckSlot <= 0)
+            {
+                return $"第 {index + 1} 个阶段没有选择游戏卡组。";
+            }
+            if (stage.Goal.Kind == "continuous" && index != stages.Count - 1)
+            {
+                return "持续运行只能放在计划的最后。";
+            }
+            if (stage.Goal.Kind == "task"
+                && stage.Goal.Scope == "specific"
+                && string.IsNullOrWhiteSpace(stage.Goal.TargetId))
+            {
+                return $"第 {index + 1} 个阶段没有填写指定任务编号。";
+            }
+            if (stage.RefreshCheck
+                && stage.Goal.Kind is not ("task" or "consume_resource"))
+            {
+                return $"第 {index + 1} 个阶段只有任务或票数目标才能开启定时检查。";
+            }
+        }
+        if (stages.Any(stage => stage.Strategy.Kind == "task")
+            && (!_autoClanBounties.Checked || !TaskBindingsReady()))
+        {
+            return "自动任务阶段需要开启联盟任务，并为各类任务选好策略和游戏卡组。";
+        }
+        return null;
+    }
+
     private void StartRun()
     {
         if (!_startButton.Enabled)
@@ -2401,6 +3064,18 @@ internal sealed class MainForm : Form
             return;
         }
         SaveLauncherSettings();
+        var usingPlan = _usePlan.Checked;
+        var planError = usingPlan ? PlanValidationMessage() : null;
+        if (planError is not null)
+        {
+            MessageBox.Show(
+                this,
+                planError,
+                "自动对战计划",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
 
         var startInfo = new ProcessStartInfo
         {
@@ -2413,54 +3088,108 @@ internal sealed class MainForm : Form
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
-        ConfigurePythonEnvironment(startInfo);
+        startInfo.Environment["PYTHONUTF8"] = "1";
 
-        foreach (var argument in new[]
-                 {
-                     "-m",
-                     "snapbot.cli",
-                     "autoplay",
-                     "--mode",
-                     mode.Value,
-                     "--deck-config",
-                     strategy.DeckPath,
-                     "--model-id",
-                     strategy.ModelId,
-                     "--checkpoint",
-                     strategy.Checkpoint,
-                     "--device",
-                     (_deviceCombo.SelectedItem as Choice<string>)?.Value
-                         ?? "auto",
-                     "--matches",
-                     ((int)_matchesInput.Value).ToString(),
-                     "--no-online-learning",
-                 })
+        var arguments = new List<string>();
+        if (usingPlan)
+        {
+            var planPath = Path.Combine(
+                _autoplayRoot,
+                "plans",
+                "launcher-plan.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(planPath)!);
+            var planJson = JsonSerializer.Serialize(
+                _settings.Plan,
+                new JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+                });
+            File.WriteAllText(
+                planPath,
+                planJson + Environment.NewLine,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            arguments.AddRange(
+            [
+                "-m",
+                "snapbot.cli",
+                "orchestrate",
+                "--plan",
+                planPath,
+                "--out",
+                Path.Combine(_autoplayRoot, "plans", "current"),
+            ]);
+            if (_claimMissionRewards.Checked)
+            {
+                arguments.Add("--claim-mission-rewards");
+            }
+            if (_claimShopRewards.Checked)
+            {
+                arguments.Add("--claim-shop-rewards");
+            }
+            if (_claimTokenRewards.Checked)
+            {
+                arguments.Add("--claim-token-rewards");
+            }
+            if (_claimLoginRewards.Checked)
+            {
+                arguments.Add("--claim-login-rewards");
+            }
+        }
+        else
+        {
+            arguments.AddRange(
+            [
+                "-m",
+                "snapbot.cli",
+                "autoplay",
+                "--mode",
+                mode.Value,
+                "--deck-config",
+                strategy.DeckPath,
+                "--model-id",
+                strategy.ModelId,
+                "--checkpoint",
+                strategy.Checkpoint,
+                "--device",
+                (_deviceCombo.SelectedItem as Choice<string>)?.Value
+                    ?? "auto",
+                "--matches",
+                ((int)_matchesInput.Value).ToString(),
+                "--no-online-learning",
+            ]);
+            if (_claimMissionRewards.Checked)
+            {
+                arguments.Add("--claim-mission-rewards");
+            }
+            if (_claimShopRewards.Checked)
+            {
+                arguments.Add("--claim-shop-rewards");
+            }
+            if (_claimTokenRewards.Checked)
+            {
+                arguments.Add("--claim-token-rewards");
+            }
+            if (_claimLoginRewards.Checked)
+            {
+                arguments.Add("--claim-login-rewards");
+            }
+            if (_autoClanBounties.Checked)
+            {
+                arguments.Add("--auto-clan-bounties");
+                arguments.Add("--clan-bounty-config");
+                arguments.Add(_launcherSettingsPath);
+            }
+            if (!string.IsNullOrWhiteSpace(strategy.StrategyPath)
+                && File.Exists(strategy.StrategyPath))
+            {
+                arguments.Add("--deck-strategy");
+                arguments.Add(strategy.StrategyPath);
+            }
+        }
+        foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);
-        }
-        if (_claimMissionRewards.Checked)
-        {
-            startInfo.ArgumentList.Add("--claim-mission-rewards");
-        }
-        if (_claimShopRewards.Checked)
-        {
-            startInfo.ArgumentList.Add("--claim-shop-rewards");
-        }
-        if (_claimTokenRewards.Checked)
-        {
-            startInfo.ArgumentList.Add("--claim-token-rewards");
-        }
-        if (_autoClanBounties.Checked)
-        {
-            startInfo.ArgumentList.Add("--auto-clan-bounties");
-            startInfo.ArgumentList.Add("--clan-bounty-config");
-            startInfo.ArgumentList.Add(_launcherSettingsPath);
-        }
-        if (!string.IsNullOrWhiteSpace(strategy.StrategyPath)
-            && File.Exists(strategy.StrategyPath))
-        {
-            startInfo.ArgumentList.Add("--deck-strategy");
-            startInfo.ArgumentList.Add(strategy.StrategyPath);
         }
 
         try
@@ -2481,8 +3210,11 @@ internal sealed class MainForm : Form
                 ? "无限对局"
                 : $"{_matchesInput.Value:0} 局";
             AppendLog(
-                $"启动 {mode.Text} · {strategy.Name} · "
-                + $"{strategy.ModelId} · {matchCount}",
+                usingPlan
+                    ? $"启动计划：{_settings.Plan.Name} · "
+                        + $"{_settings.Plan.Stages.Count} 个阶段"
+                    : $"启动 {mode.Text} · {strategy.Name} · "
+                        + $"{strategy.ModelId} · {matchCount}",
                 LogKind.Info);
             _activeProcessName = "自动对战";
             process.Start();
@@ -2561,7 +3293,7 @@ internal sealed class MainForm : Form
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
-        ConfigurePythonEnvironment(startInfo);
+        startInfo.Environment["PYTHONUTF8"] = "1";
         foreach (var argument in new[]
                  {
                      "-m",
@@ -2881,8 +3613,14 @@ internal sealed class MainForm : Form
         _claimMissionRewards.Enabled = !running;
         _claimShopRewards.Enabled = !running;
         _claimTokenRewards.Enabled = !running;
+        _claimLoginRewards.Enabled = !running;
+        _cardLockNames.Enabled = !running;
         _claimCollectionRewardsButton.Enabled = !running;
         _autoClanBounties.Enabled = !running;
+        _allowSkillTasks.Enabled = !running;
+        _allowActivateTasks.Enabled = !running;
+        _usePlan.Enabled = !running;
+        _editPlanButton.Enabled = !running;
         foreach (var combo in _taskDeckCombos.Values)
         {
             combo.Enabled = !running;
@@ -2916,10 +3654,17 @@ internal sealed class MainForm : Form
             !running
             && _projectRoot is not null
             && File.Exists(_pythonPath);
+        _editPlanButton.Enabled = !running && _projectRoot is not null;
     }
 
     private bool HasValidLaunchSelection()
     {
+        if (_usePlan.Checked)
+        {
+            return _projectRoot is not null
+                && File.Exists(_pythonPath)
+                && PlanValidationMessage() is null;
+        }
         var strategy = _strategyCombo.SelectedItem as StrategyOption;
         var mode = (_modeCombo.SelectedItem as Choice<string>)?.Value;
         if (
@@ -2990,7 +3735,20 @@ internal sealed class MainForm : Form
 
     private void SetStatusFromLine(string line)
     {
-        if (line.Contains("waiting for match", StringComparison.OrdinalIgnoreCase))
+        if (line.Contains("检查发现", StringComparison.Ordinal)
+            || line.Contains("检查：", StringComparison.Ordinal))
+        {
+            SetStatus("检查任务刷新", Blue);
+        }
+        else if (line.Contains("目标完成", StringComparison.Ordinal))
+        {
+            SetStatus("阶段完成，准备切换", Blue);
+        }
+        else if (line.Contains("计划已完成", StringComparison.Ordinal))
+        {
+            SetStatus("计划已完成", Accent);
+        }
+        else if (line.Contains("waiting for match", StringComparison.OrdinalIgnoreCase))
         {
             SetStatus("等待开局", Amber);
         }
@@ -3125,81 +3883,8 @@ internal sealed class MainForm : Form
             ? value.GetString()
             : null;
 
-    private void ConfigurePythonEnvironment(ProcessStartInfo startInfo)
-    {
-        startInfo.Environment["PYTHONUTF8"] = "1";
-        if (_projectRoot is null)
-        {
-            return;
-        }
-        startInfo.Environment["SNAPBOT_PROJECT_ROOT"] = _projectRoot;
-        var existingPythonPath =
-            Environment.GetEnvironmentVariable("PYTHONPATH");
-        startInfo.Environment["PYTHONPATH"] = string.IsNullOrWhiteSpace(
-            existingPythonPath)
-            ? _projectRoot
-            : _projectRoot + Path.PathSeparator + existingPythonPath;
-        if (!string.IsNullOrWhiteSpace(_bridgeDll))
-        {
-            startInfo.Environment["SNAPBOT_BRIDGE_DLL"] = _bridgeDll;
-        }
-    }
-
-    private static string? FindBridgeDll()
-    {
-        var configured =
-            Environment.GetEnvironmentVariable("SNAPBOT_BRIDGE_DLL");
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured))
-        {
-            return configured;
-        }
-
-        var direct = Path.Combine(
-            AppContext.BaseDirectory,
-            "bridge",
-            "SnapDirectBridge.dll");
-        if (File.Exists(direct))
-        {
-            return direct;
-        }
-
-        var starts = new[]
-        {
-            AppContext.BaseDirectory,
-            Environment.CurrentDirectory,
-        };
-        foreach (var start in starts)
-        {
-            var directory = new DirectoryInfo(start);
-            for (var depth = 0; directory is not null && depth < 10; depth++)
-            {
-                var candidate = Path.Combine(
-                    directory.FullName,
-                    "src",
-                    "SnapDirectBridge",
-                    "bin",
-                    "Release",
-                    "net6.0",
-                    "SnapDirectBridge.dll");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-                directory = directory.Parent;
-            }
-        }
-        return null;
-    }
-
     private static string? FindProjectRoot()
     {
-        var explicitRoot =
-            Environment.GetEnvironmentVariable("SNAPBOT_RESEARCH_ROOT");
-        if (IsProjectRoot(explicitRoot))
-        {
-            return Path.GetFullPath(explicitRoot!);
-        }
-
         var starts = new[]
         {
             AppContext.BaseDirectory,
@@ -3210,32 +3895,21 @@ internal sealed class MainForm : Form
             var directory = new DirectoryInfo(start);
             for (var depth = 0; directory is not null && depth < 10; depth++)
             {
-                if (IsProjectRoot(directory.FullName))
+                if (File.Exists(
+                        Path.Combine(
+                            directory.FullName,
+                            ".venv",
+                            "Scripts",
+                            "python.exe"))
+                    && Directory.Exists(
+                        Path.Combine(directory.FullName, "snapbot")))
                 {
                     return directory.FullName;
                 }
-                var sibling = Path.Combine(
-                    directory.FullName,
-                    "snapbot-research");
-                if (IsProjectRoot(sibling))
-                {
-                    return sibling;
-                }
                 directory = directory.Parent;
             }
         }
         return null;
-    }
-
-    private static bool IsProjectRoot(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return false;
-        }
-        return File.Exists(
-                Path.Combine(path, ".venv", "Scripts", "python.exe"))
-            && Directory.Exists(Path.Combine(path, "snapbot"));
     }
 
     private enum LogKind
